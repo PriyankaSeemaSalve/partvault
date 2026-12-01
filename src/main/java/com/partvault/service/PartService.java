@@ -1,6 +1,11 @@
 package com.partvault.service;
 
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import org.springframework.stereotype.Service;
 
@@ -244,34 +249,84 @@ private BomTreeResponse buildBomTree(Part part, Integer quantity) {
     return response;
 }
 
+
 public List<WhereUsedResponse> getWhereUsed(Long partId) {
 
-    // to make sure if the requested part exists
+    // Check whether the requested part exists
     if (!partRepository.existsById(partId)) {
         throw new RuntimeException(
                 "Part not found with id: " + partId);
     }
 
-    List<BomItem> bomItems =
-            bomItemRepository.findByComponentPartId(partId);
+    // Stores all direct and indirect parents
+    Map<Long, WhereUsedResponse> results = new LinkedHashMap<>();
 
-    return bomItems.stream()
-            .map(item -> {
+    // Tracks the current traversal path to prevent cycles
+    Set<Long> visited = new HashSet<>();
 
-                WhereUsedResponse response =
-                        new WhereUsedResponse();
+    findAllParents(partId, 1, results, visited);
 
-                Part parent = item.getParentPart();
-
-                response.setPartId(parent.getId());
-                response.setPartNumber(parent.getPartNumber());
-                response.setName(parent.getName());
-                response.setQuantity(item.getQuantity());
-
-                return response;
-            })
-            .toList();
+    return new ArrayList<>(results.values());
 }
+
+private void findAllParents(
+        Long componentPartId,
+        int quantityMultiplier,
+        Map<Long, WhereUsedResponse> results,
+        Set<Long> visited) {
+
+    // Prevent circular traversal
+    if (!visited.add(componentPartId)) {
+        return;
+    }
+
+    // Find direct parents of the current component
+    List<BomItem> bomItems =
+            bomItemRepository.findByComponentPartId(componentPartId);
+
+    for (BomItem item : bomItems) {
+
+        Part parent = item.getParentPart();
+
+        // Calculate cumulative quantity
+        int cumulativeQuantity =
+                quantityMultiplier * item.getQuantity();
+
+        // Check whether this parent is already in results
+        WhereUsedResponse response =
+                results.get(parent.getId());
+
+        if (response == null) {
+
+            response = new WhereUsedResponse();
+
+            response.setPartId(parent.getId());
+            response.setPartNumber(parent.getPartNumber());
+            response.setName(parent.getName());
+            response.setQuantity(cumulativeQuantity);
+
+            results.put(parent.getId(), response);
+
+        } else {
+
+            // Accumulate quantity if multiple paths lead to this parent
+            response.setQuantity(
+                    response.getQuantity() + cumulativeQuantity);
+        }
+
+        // Recursively find parents of this parent
+        findAllParents(
+                parent.getId(),
+                cumulativeQuantity,
+                results,
+                visited
+        );
+    }
+
+    // Allow this part to be visited through another path
+    visited.remove(componentPartId);
+}
+
 
 
 }
